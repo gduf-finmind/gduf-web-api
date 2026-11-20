@@ -55,15 +55,25 @@ SOURCES: tuple[SourceInfo, ...] = (
         DSAI_NOTE,
     ),
     SourceInfo("xxgc", "计算机学院", "https://xxgc.gduf.edu.cn/", "available"),
-    SourceInfo("fx", "法学院", "https://fx.gduf.edu.cn/", "unavailable", TLS_NOTE),
-    SourceInfo("ggglxy", "公共管理学院", "https://ggglxy.gduf.edu.cn/", "unavailable", TLS_NOTE),
+    SourceInfo("fx", "法学院", "https://flx.gduf.edu.cn/", "available", checked_at="2026-11-20"),
+    SourceInfo(
+        "ggglxy", "公共管理学院", "https://gggl.gduf.edu.cn/", "available",
+        checked_at="2026-11-20",
+    ),
     SourceInfo("wyx", "外国语言与文化学院", "https://wyx.gduf.edu.cn/", "available"),
     SourceInfo("cjcm", "财经与新媒体学院", "https://cjcm.gduf.edu.cn/", "available"),
     SourceInfo(
-        "mkszyxy", "马克思主义学院", "https://mkszyxy.gduf.edu.cn/", "unavailable", TLS_NOTE
+        "mkszyxy", "马克思主义学院", "https://mks.gduf.edu.cn/", "available",
+        checked_at="2026-11-20",
     ),
-    SourceInfo("gjjyxy", "国际教育学院", "https://gjjyxy.gduf.edu.cn/", "unavailable", TLS_NOTE),
-    SourceInfo("jjxy", "继续教育学院", "https://jjxy.gduf.edu.cn/", "unavailable", TLS_NOTE),
+    SourceInfo(
+        "gjjyxy", "国际教育学院", "https://gjjy.gduf.edu.cn/", "available",
+        checked_at="2026-11-20",
+    ),
+    SourceInfo(
+        "jjxy", "继续教育学院", "https://jxjy.gduf.edu.cn/", "available",
+        checked_at="2026-11-20",
+    ),
 )
 
 _BY_CODE: dict[str, SourceInfo] = {source.code: source for source in SOURCES}

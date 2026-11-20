@@ -55,13 +55,18 @@ class GdufClient:
         from gduf_web_api.adapters.aijspt import AijsptAdapter
         from gduf_web_api.adapters.bxx import BxxAdapter
         from gduf_web_api.adapters.cjcm import CjcmAdapter
+        from gduf_web_api.adapters.fx import FxAdapter
+        from gduf_web_api.adapters.ggglxy import GgglxyAdapter
         from gduf_web_api.adapters.gjjrx import GjjrxAdapter
+        from gduf_web_api.adapters.gjjyxy import GjjyxyAdapter
         from gduf_web_api.adapters.gsgl import GsglAdapter
+        from gduf_web_api.adapters.jjxy import JjxyAdapter
         from gduf_web_api.adapters.jmx import JmxAdapter
         from gduf_web_api.adapters.jrsx import JrsxAdapter
         from gduf_web_api.adapters.jrx import JrxAdapter
         from gduf_web_api.adapters.kjx import KjxAdapter
         from gduf_web_api.adapters.main_site import MainSiteAdapter
+        from gduf_web_api.adapters.mkszyxy import MkszyxyAdapter
         from gduf_web_api.adapters.wyx import WyxAdapter
         from gduf_web_api.adapters.xxgc import XxgcAdapter
         from gduf_web_api.adapters.xygl import XyglAdapter
@@ -80,6 +85,11 @@ class GdufClient:
             "gsgl": GsglAdapter(self),
             "xxgc": XxgcAdapter(self),
             "jrsx": JrsxAdapter(self),
+            "fx": FxAdapter(self),
+            "ggglxy": GgglxyAdapter(self),
+            "mkszyxy": MkszyxyAdapter(self),
+            "gjjyxy": GjjyxyAdapter(self),
+            "jjxy": JjxyAdapter(self),
         }
         self._competition_adapters: dict[str, CompetitionSourceAdapter] = {
             "aijspt": AijsptAdapter(self)
