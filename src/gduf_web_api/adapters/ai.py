@@ -11,6 +11,7 @@ from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup, Tag
 
+from gduf_web_api.adapters.html_text import article_text
 from gduf_web_api.errors import InvalidPageError, ParseError
 from gduf_web_api.models import (
     AiHome,
@@ -346,6 +347,7 @@ class AiAdapter:
             raise ParseError("content body could not be normalized")
         for unwanted in clean_body.select("script, style, noscript"):
             unwanted.decompose()
+        content_text = article_text(clean_body)
         images: list[str] = []
         attachments: list[str] = []
         for tag in clean_body.find_all(True):
@@ -393,7 +395,7 @@ class AiAdapter:
         return ContentDetail(
             title=title,
             url=page_url,
-            content_text=clean_body.get_text("\n", strip=True),
+            content_text=content_text,
             content_html=clean_body.decode_contents(formatter="html"),
             images=tuple(images),
             attachments=tuple(attachments),
