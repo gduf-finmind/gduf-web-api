@@ -162,7 +162,7 @@ class AijsptAdapter:
         header = card.select_one("[data-slot='card-header']")
         content = card.select_one("[data-slot='card-content']")
         footer = card.select_one("[data-slot='card-footer']")
-        if not all(isinstance(node, Tag) for node in (heading, header, content, footer)):
+        if heading is None or header is None or content is None or footer is None:
             raise ParseError("aijspt competition card is incomplete")
         badges = header.select("[data-slot='badge']")
         status_labels = {
@@ -183,7 +183,7 @@ class AijsptAdapter:
         status = _tag_text(badges[0]) if badges else None
         recognition = _tag_text(badges[1]) if len(badges) > 1 else None
         category = heading.find_previous_sibling()
-        summary = content.find("p")
+        summary = content.select_one("p")
         spans = footer.select("span")
         year_match = re.search(r"\b(\d{4})\b", _tag_text(spans[0]) or "") if spans else None
         if (
@@ -192,9 +192,10 @@ class AijsptAdapter:
             or recognition not in recognition_labels
         ):
             raise ParseError("aijspt competition card metadata is invalid")
-        date_label = next((p for p in content.find_all("p") if _tag_text(p) == "报名时间"), None)
+        paragraphs = content.select("p")
+        date_label = next((p for p in paragraphs if _tag_text(p) == "报名时间"), None)
         date_node = date_label.find_next_sibling("p") if date_label else None
-        date_parts = (_tag_text(date_node) or "").split("至") if date_node else []
+        date_parts = (_tag_text(date_node) or "").split("至") if isinstance(date_node, Tag) else []
         parsed_dates: list[datetime | None] = []
         for value in date_parts:
             match = re.search(r"\d{4}/\d{2}/\d{2} \d{2}:\d{2}", value)
@@ -208,11 +209,10 @@ class AijsptAdapter:
                 )
             except ValueError as exc:
                 raise ParseError("aijspt competition registration date is invalid") from exc
-        mode_label = next((p for p in content.find_all("p") if _tag_text(p) == "报名方式"), None)
+        mode_label = next((p for p in paragraphs if _tag_text(p) == "报名方式"), None)
         mode_node = mode_label.find_next_sibling("p") if mode_label else None
-        mode = {"团队报名": "team", "个人报名": "individual"}.get(
-            _tag_text(mode_node) if mode_node else None, ""
-        )
+        mode_text = _tag_text(mode_node) if isinstance(mode_node, Tag) else None
+        mode = {"团队报名": "team", "个人报名": "individual"}.get(mode_text or "", "")
         official = None
         wechat = None
         for anchor in card.select("a[href]"):
@@ -290,7 +290,8 @@ class AijsptAdapter:
                         )
                         if page_url not in visited and page_url not in pending:
                             pending.append(page_url)
-            if soup.find("h1") is None or "比赛列表" not in soup.find("h1").get_text():
+            heading = soup.select_one("h1")
+            if heading is None or "比赛列表" not in heading.get_text():
                 raise ParseError("aijspt competition list heading not found")
             if not page_items and not any(
                 marker in soup.get_text()
