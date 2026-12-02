@@ -10,9 +10,11 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urljoin, urlparse
 from uuid import UUID
 
+import httpx
 from bs4 import BeautifulSoup, Tag
 
-from gduf_web_api.errors import ParseError
+from gduf_web_api.adapters.html_text import article_text
+from gduf_web_api.errors import NetworkError, ParseError
 from gduf_web_api.models import (
     ClubSummary,
     CompetitionDetail,
@@ -536,11 +538,34 @@ class AijsptAdapter:
         )
 
     def get_notices(self, limit: int = 20) -> ListResult[Notice]:
+        """从公开接口读取完整公告。旧版站点没有该接口时读取页面内嵌数据。
+
+        两种来源使用相同的字段校验和条数限制。来源链接指向用户可访问的通知中心。
+        """
         _positive_int(limit, "limit")
-        html, response_url = self._client._request_text("GET", urljoin(BASE_URL, "notifications"))
-        raw_items = self._notice_payload(self._page_soup(html))[:limit]
+        page_url = urljoin(BASE_URL, "notifications")
+        try:
+            body, _ = self._client._request_text(
+                "GET", urljoin(BASE_URL, "api/notices/published"), params={"limit": limit}
+            )
+        except NetworkError as exc:
+            cause = exc.__cause__
+            if not isinstance(cause, httpx.HTTPStatusError) or cause.response.status_code not in (
+                404, 410
+            ):
+                raise
+            html, _ = self._client._request_text("GET", page_url)
+            raw_items = self._notice_payload(self._page_soup(html))
+        else:
+            try:
+                payload = json.loads(body)
+            except json.JSONDecodeError as exc:
+                raise ParseError("invalid aijspt published notices JSON") from exc
+            if not isinstance(payload, dict) or not isinstance(payload.get("notices"), list):
+                raise ParseError("aijspt published response is missing notices array")
+            raw_items = payload["notices"]
         items: list[Notice] = []
-        for value in raw_items:
+        for value in raw_items[:limit]:
             if not isinstance(value, dict):
                 raise ParseError("aijspt notice entry must be an object")
             published_at = _parse_datetime(value.get("publishedAt"), "publishedAt", required=True)
@@ -549,8 +574,15 @@ class AijsptAdapter:
             allow_popup = value.get("allowPopup")
             if not isinstance(allow_popup, bool):
                 raise ParseError("aijspt field 'allowPopup' must be a boolean")
-            # 验证正文非空后保留原始换行,避免通知段落在小程序弹层中合并。
             _required_text(value.get("content"), "content")
+            content = value["content"].strip()
+            # 上游混用纯文本与富文本。小程序以文本展示。纯文本须保留原有换行。
+            if re.search(r"<(?:p|div|br|ul|ol|li|strong|span|a|h[1-6])\b[^>]*>", content, re.I):
+                fragment = BeautifulSoup(content, "html.parser")
+                for hidden in fragment.select("script, style, template"):
+                    hidden.decompose()
+                content = article_text(fragment, preserve_line_breaks=True)
+                _required_text(content, "content")
             items.append(
                 Notice(
                     id=_required_text(value.get("id"), "id"),
@@ -559,7 +591,7 @@ class AijsptAdapter:
                         value.get("competitionTitle"), "competitionTitle"
                     ),
                     title=_required_text(value.get("title"), "title"),
-                    content=value["content"].strip(),
+                    content=content,
                     priority=_required_text(value.get("priority"), "priority"),
                     delivery_scope=_required_text(value.get("deliveryScope"), "deliveryScope"),
                     allow_popup=allow_popup,
@@ -568,7 +600,7 @@ class AijsptAdapter:
                     updated_at=_parse_datetime(value.get("updatedAt"), "updatedAt"),
                 )
             )
-        return ListResult(tuple(items), len(items), response_url)
+        return ListResult(tuple(items), len(items), page_url)
 
     def get_clubs(self) -> ListResult[ClubSummary]:
         html, response_url = self._client._request_text("GET", urljoin(BASE_URL, "clubs"))

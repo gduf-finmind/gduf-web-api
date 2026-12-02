@@ -94,7 +94,7 @@ def _display(element: Tag) -> str:
     return normal or ""
 
 
-def _text_parts(container: Tag) -> Iterator[str]:
+def _text_parts(container: Tag, preserve_line_breaks: bool) -> Iterator[str]:
     """按原顺序读取可见文本。块级结构和显式换行处插入分隔。
 
     行内标签的边界直接拼接文本。日期和姓名可能由多个行内标签包裹。
@@ -102,7 +102,7 @@ def _text_parts(container: Tag) -> Iterator[str]:
     """
     for child in container.children:
         if type(child) in (NavigableString, CData):
-            yield _HTML_SPACE.sub(" ", str(child))
+            yield str(child) if preserve_line_breaks else _HTML_SPACE.sub(" ", str(child))
         elif isinstance(child, Tag):
             display = _display(child)
             if display == "none":
@@ -116,15 +116,18 @@ def _text_parts(container: Tag) -> Iterator[str]:
             if child.name == "pre":
                 yield child.get_text()
             else:
-                yield from _text_parts(child)
+                yield from _text_parts(child, preserve_line_breaks)
             if block:
                 yield "\n"
 
 
-def article_text(body: Tag) -> str:
-    """把已清理的正文节点转换为纯文本。输出保留段落边界并去掉空行。"""
+def article_text(body: Tag, *, preserve_line_breaks: bool = False) -> str:
+    """把已清理的正文节点转换为纯文本。输出保留段落边界并去掉空行。
+
+    富文本公告的同一段内可能包含分行名单。调用方可保留这些文本换行。
+    """
     parts: list[str] = []
-    for part in _text_parts(body):
+    for part in _text_parts(body, preserve_line_breaks):
         if parts and parts[-1].endswith(" ") and part.startswith(" "):
             part = part.lstrip(" ")
         if part:

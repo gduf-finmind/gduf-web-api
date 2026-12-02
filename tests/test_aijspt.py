@@ -103,7 +103,9 @@ def test_notices_and_limit_validation(client: GdufClient, request_log: list[http
     result = client.get_notices(7)
 
     assert result.total_items == 1
-    assert request_log[-1].url.path == "/notifications"
+    assert request_log[-1].url.path == "/api/notices/published"
+    assert request_log[-1].url.params["limit"] == "7"
+    assert result.source_url == "https://ai-data-competitions.cn/notifications"
     notice = result.items[0]
     assert notice.competition_id is None
     assert notice.delivery_scope == "global"
@@ -267,9 +269,14 @@ def test_notices_split_rsc_preserves_full_text_and_limit() -> None:
         "<script>self.__next_f.push(" + json.dumps([1, chunk], ensure_ascii=False) + ")</script>"
         for chunk in (stream[:middle], stream[middle:])
     )
-    with GdufClient(
-        transport=httpx.MockTransport(lambda request: httpx.Response(200, text=html)), retries=0
-    ) as client:
+
+    def legacy_site(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/notices/published":
+            return httpx.Response(404)
+        assert request.url.path == "/notifications"
+        return httpx.Response(200, text=html)
+
+    with GdufClient(transport=httpx.MockTransport(legacy_site), retries=0) as client:
         result = client.get_notices(1)
         assert result.total_items == 1
         assert result.items[0].content == notice["content"].strip()
@@ -283,6 +290,40 @@ def test_notices_split_rsc_preserves_full_text_and_limit() -> None:
     )
     with pytest.raises(ParseError, match="missing notices"):
         aijspt.AijsptAdapter._notice_payload(BeautifulSoup("<h1>登录</h1>", "html.parser"))
+
+
+def test_published_notices_rich_text_and_invalid_payloads() -> None:
+    """按真实公开接口的结构验证富文本、关联赛事和本地条数限制。
+
+    已知空数组可正常返回。错误响应和缺失字段必须保留为异常。
+    """
+    notice = json.loads(
+        (Path(__file__).parent / "fixtures/aijspt_notices.json").read_text(encoding="utf-8")
+    )["notices"][0]
+    notice.update(
+        content="<p>首段<strong>重点</strong></p><p>名单一\n名单二<br>结束</p>",
+        competitionId="match",
+        competitionTitle="关联比赛",
+    )
+    responses = iter([{"notices": [notice, notice]}, {"notices": []}, {}, "<html>异常页</html>"])
+
+    def published(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/notices/published"
+        data = next(responses)
+        if isinstance(data, str):
+            return httpx.Response(200, text=data)
+        return httpx.Response(200, json=data)
+
+    with GdufClient(transport=httpx.MockTransport(published), retries=0) as client:
+        result = client.get_notices(1)
+        assert result.total_items == 1
+        assert result.items[0].content == "首段重点\n名单一\n名单二\n结束"
+        assert result.items[0].competition_id == "match"
+        assert client.get_notices().items == ()
+        with pytest.raises(ParseError, match="missing notices"):
+            client.get_notices()
+        with pytest.raises(ParseError, match="JSON"):
+            client.get_notices()
 
 
 def test_invalid_competition_page_is_not_cached() -> None:
