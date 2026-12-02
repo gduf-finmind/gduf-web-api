@@ -169,6 +169,29 @@ def test_club_list_includes_nextjs_streamed_cards_outside_overview() -> None:
     ]
 
 
+def test_streamed_club_snapshot_preserves_fields_and_filters(client: GdufClient) -> None:
+    expected = client.get_clubs()
+    html = (Path(__file__).parent / "fixtures" / "aijspt_clubs.html").read_text(
+        encoding="utf-8"
+    )
+    soup = BeautifulSoup(html, "html.parser")
+    cards = soup.find_all("article")
+    template = soup.new_tag("template")
+    for card in cards[2:]:
+        template.append(card.extract())
+    template.append(BeautifulSoup(str(cards[0]), "html.parser"))
+    foreign = BeautifulSoup(str(cards[1]), "html.parser")
+    foreign.find("a")["href"] = "https://example.org/clubs/foreign"
+    template.append(foreign)
+    soup.body.append(template)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=str(soup), request=request)
+
+    with GdufClient(transport=httpx.MockTransport(handler), retries=0) as streamed_client:
+        assert streamed_client.get_clubs() == expected
+
+
 def test_aijspt_public_helpers_reuse_client(client: GdufClient) -> None:
     competitions = api.get_aijspt_bslb(status="registration_open", client=client)
     assert competitions.items
