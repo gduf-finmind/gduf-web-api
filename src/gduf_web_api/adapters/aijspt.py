@@ -580,7 +580,7 @@ class AijsptAdapter:
         seen: set[str] = set()
         # Next.js may stream some cards in template payloads outside #clubs-overview.
         # Scan the complete response and identify club cards by their detail URL.
-        for card in soup.select("article"):
+        for card in soup.find_all("article"):
             heading = card.find("h3")
             paragraphs = card.find_all("p", recursive=False)
             badge = card.select_one("[data-slot='badge']")
