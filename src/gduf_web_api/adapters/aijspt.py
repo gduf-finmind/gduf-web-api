@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import re
+from concurrent.futures import Future
 from datetime import datetime, timedelta, timezone
+from threading import Lock
 from time import monotonic
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urljoin, urlparse
@@ -32,6 +34,7 @@ _DETAIL_PATH_RE = re.compile(
     r"^/competitions/([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})/?$"
 )
 _CLUB_PATH_RE = re.compile(r"^/clubs/([^/]+)/?$", re.IGNORECASE)
+_CompetitionList = tuple[tuple[CompetitionSummary, ...], str]
 
 
 def _clean_text(value: str | None) -> str | None:
@@ -92,7 +95,9 @@ class AijsptAdapter:
 
     def __init__(self, client: GdufClient) -> None:
         self._client = client
-        self._competition_cache: tuple[tuple[CompetitionSummary, ...], str] | None = None
+        self._competition_lock = Lock()
+        self._competition_refresh: Future[_CompetitionList] | None = None
+        self._competition_cache: _CompetitionList | None = None
         self._competition_cached_at = 0.0
 
     @staticmethod
@@ -244,13 +249,42 @@ class AijsptAdapter:
             wechat_article_url=wechat,
         )
 
-    def _all_competitions(self) -> tuple[tuple[CompetitionSummary, ...], str]:
-        """遍历公开年份与分页链接并去重比赛,成功结果缓存五分钟。
+    def _all_competitions(self) -> _CompetitionList:
+        """同一客户端的并发请求共享一次刷新,仅缓存成功结果五分钟。"""
+        with self._competition_lock:
+            if (
+                self._competition_cache is not None
+                and monotonic() - self._competition_cached_at < 300
+            ):
+                return self._competition_cache
+            refresh = self._competition_refresh
+            leader = refresh is None
+            if refresh is None:
+                refresh = Future()
+                self._competition_refresh = refresh
 
-        仅请求固定竞赛域名的列表路由。失败结果不缓存,避免长期隐藏上游恢复。
-        """
-        if self._competition_cache is not None and monotonic() - self._competition_cached_at < 300:
-            return self._competition_cache
+        # 等待和抓取都在锁外执行,让后续请求可以加入本轮刷新。
+        if not leader:
+            return refresh.result()
+
+        try:
+            result = self._fetch_competitions()
+            cached_at = monotonic()
+        except BaseException as exc:
+            with self._competition_lock:
+                self._competition_refresh = None
+                refresh.set_exception(exc)
+            raise
+
+        with self._competition_lock:
+            self._competition_cache = result
+            self._competition_cached_at = cached_at
+            self._competition_refresh = None
+            refresh.set_result(result)
+        return result
+
+    def _fetch_competitions(self) -> _CompetitionList:
+        """仅遍历固定竞赛域名的公开年份与分页链接并去重比赛。"""
         source_url = urljoin(BASE_URL, "competitions")
         pending = [source_url]
         visited: set[str] = set()
@@ -262,7 +296,7 @@ class AijsptAdapter:
             if len(visited) >= 100:
                 raise ParseError("aijspt competition pagination exceeds 100 pages")
             visited.add(url)
-            html, response_url = self._client._request_text("GET", url)
+            html, _ = self._client._request_text("GET", url)
             soup = self._page_soup(html)
             page_items = 0
             for anchor in soup.select("a[href]"):
@@ -295,11 +329,7 @@ class AijsptAdapter:
                 for marker in ("暂无比赛", "暂无符合", "没有找到", "共 0 场")
             ):
                 raise ParseError("aijspt competition list contains no recognizable cards")
-        items = tuple(collected.values())
-        response_url = source_url
-        self._competition_cache = (items, response_url)
-        self._competition_cached_at = monotonic()
-        return items, response_url
+        return tuple(collected.values()), source_url
 
     def get_competitions(
         self,
