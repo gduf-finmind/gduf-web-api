@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from threading import Event, Lock, get_ident
 
 import httpx
 import pytest
@@ -248,6 +250,71 @@ def test_streamed_competitions_years_pagination_and_cache(monkeypatch: pytest.Mo
         now[0] += 301
         assert client.get_competitions().total_items == 3
         assert len(paths) == 6
+
+
+@pytest.mark.parametrize("fail_refresh", [False, True])
+def test_concurrent_competition_refresh(
+    monkeypatch: pytest.MonkeyPatch, fail_refresh: bool
+) -> None:
+    """等所有线程都检查过期缓存后再返回首页,避免依赖线程调度或 sleep。"""
+    workers = 8
+    now = 0.0
+    checked: set[int] = set()
+    all_checked = Event()
+    lock = Lock()
+    pages: list[int] = []
+    empty = "<h1>比赛列表</h1><p>暂无比赛</p>"
+    html = (Path(__file__).parent / "fixtures/aijspt_competitions.html").read_text(encoding="utf-8")
+
+    def clock() -> float:
+        if now == 300:
+            with lock:
+                checked.add(get_ident())
+                if len(checked) == workers:
+                    all_checked.set()
+        return now
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        page = int(request.url.params.get("page", "1"))
+        with lock:
+            pages.append(page)
+        if now < 300:
+            return httpx.Response(200, text=empty)
+        if page == 1:
+            assert all_checked.wait(timeout=5)
+            return httpx.Response(200, text=empty + '<a href="/competitions?page=2">下一页</a>')
+        if page == 2:
+            if fail_refresh:
+                return httpx.Response(503)
+            return httpx.Response(200, text=empty + '<a href="/competitions?page=3">下一页</a>')
+        return httpx.Response(200, text=html)
+
+    monkeypatch.setattr(aijspt, "monotonic", clock)
+    with GdufClient(transport=httpx.MockTransport(handler), retries=0) as client:
+        assert client.get_competitions().total_items == 0
+        now = 299.99
+        assert client.get_competitions().total_items == 0
+        assert pages == [1]
+        pages.clear()
+        now = 300
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            calls = [
+                pool.submit(client.get_competitions, keyword="RoboMaster" if i % 2 else None)
+                for i in range(workers)
+            ]
+            for i, call in enumerate(calls):
+                if fail_refresh:
+                    with pytest.raises(NetworkError, match="503"):
+                        call.result(timeout=10)
+                else:
+                    assert call.result(timeout=10).total_items == (1 if i % 2 else 14)
+
+        if fail_refresh:
+            assert pages == [1, 2]
+            fail_refresh = False
+            pages.clear()
+        assert client.get_competitions().total_items == 14
+        assert pages == [1, 2, 3]
 
 
 def test_notices_split_rsc_preserves_full_text_and_limit() -> None:
